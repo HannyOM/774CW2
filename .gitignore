@@ -10,3 +10,8 @@ mlartifacts/
 catboost_info/
 SCRIPT.md
 CLAUDE.md
+presentation/
+# Locust writes these alongside *_stats.csv; only the stats, summary and replica counts are kept
+loadtest/results/*_exceptions.csv
+loadtest/results/*_failures.csv
+loadtest/results/*_stats_history.csv

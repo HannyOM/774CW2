@@ -4,8 +4,7 @@
 #   .\infra\deploy.ps1 -Version 3 -Stage promote    # 100% to this version (previous kept at 0%)
 #   .\infra\deploy.ps1 -Version 2 -Stage rollback   # 100% back to an older revision, in seconds
 #
-# The model folder must exist first: models/champion (from src.train) or
-# models/v<N> (from: python -m src.export_model --version N --out models/vN).
+# The image is built from models/champion, written by src.train when a model passes the gate.
 param(
     [Parameter(Mandatory)][int]$Version,
     [ValidateSet("canary", "promote", "rollback")][string]$Stage = "canary",
@@ -24,8 +23,7 @@ function Get-LiveRevision {
 if ($Stage -eq "canary") {
     $live = Get-LiveRevision
     # 1. Build the image in Azure (no local Docker needed). Tag = registry model version.
-    $src = if (Test-Path "models/v$Version") { "models/v$Version" } else { "models/champion" }
-    az acr build -r $ACR -t "incident-api:v$Version" --build-arg MODEL_SRC=$src . --no-logs -o none
+    az acr build -r $ACR -t "incident-api:v$Version" . --no-logs -o none
     # 2. Keep live traffic where it is, then add the new revision beside it with 0%.
     az containerapp ingress traffic set -n $APP -g $RG --revision-weight "$live=100" -o none
     az containerapp update -n $APP -g $RG --image "$ACR.azurecr.io/incident-api:v$Version" --revision-suffix "v$Version" -o none
