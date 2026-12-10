@@ -1,0 +1,62 @@
+# Single source of truth for the pipeline. Change it here, never in code.
+data:
+  raw_path: data/raw/prepared_dataset.csv
+  processed_dir: data/processed
+  id_col: number
+  time_col: opened_at
+  target: resolution_hours
+  # Incidents slower than this count as "slow" for recall/F1.
+  slow_threshold_hours: 24
+
+split:
+  new_data_frac: 0.15   # most recent incidents, held back as simulated production
+  test_frac: 0.30       # 70/30 split of everything else
+  val_frac: 0.15        # taken from the end of the 70%
+  new_data_batches: 3   # replayed one at a time by the drift monitor
+
+features:
+  categorical: [category, subcategory, u_symptom, location, impact, urgency,
+                caller_id, assignment_group, assigned_to, opened_by, notify,
+                u_priority_confirmation]
+  numeric: [opened_hour, opened_day_of_week, opened_weekend]
+  # Only known after the incident is resolved, or the target itself.
+  leakage: [resolved_at, closed_at, resolution_hours, log_resolution_hours]
+  # Kept out of the model because they act as a calendar (see docs/data_card.md).
+  time_proxy: [knowledge, opened_month]
+
+train:
+  seed: 42
+  # Fit on train, early-stop and tune on val, report on test (never used for choices).
+  models:
+    ridge:
+      alpha: 10.0
+      min_category_count: 5      # rarer categories are grouped as "infrequent"
+    catboost:
+      iterations: 2000
+      learning_rate: 0.05
+      depth: 6
+      l2_leaf_reg: 3
+      early_stopping_rounds: 100
+    catboost_tuned:
+      base: catboost
+      grid:                       # every combination is tried; best val RMSE wins
+        depth: [4, 6, 8]
+        l2_leaf_reg: [1, 3, 10]
+
+mlflow:
+  tracking_uri: sqlite:///mlflow.db   # overridden by the MLFLOW_TRACKING_URI env var (e.g. Azure ML)
+  experiment: incident-resolution-time
+  registered_model: incident-resolution-time
+
+# Quality gate, applied to test-set metrics. Several metrics on purpose: in the
+# retraining trial a model trained on recent rows only kept a normal R² but its
+# recall on slow incidents fell to 0.01.
+gate:
+  min:                  # absolute floor for any model
+    r2_log: 0.0         # must beat always predicting the average
+    recall_slow: 0.50
+    f1_slow: 0.50
+  max_drop:             # how much worse than the champion a challenger may be
+    r2_log: 0.02
+    recall_slow: 0.03
+    f1_slow: 0.02

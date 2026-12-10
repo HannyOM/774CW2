@@ -1,0 +1,12 @@
+data/
+__pycache__/
+.pytest_cache/
+.venv/
+mlruns/
+.env
+models/
+mlflow.db
+mlartifacts/
+catboost_info/
+SCRIPT.md
+CLAUDE.md

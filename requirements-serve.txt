@@ -1,0 +1,10 @@
+# Only what the prediction API needs at runtime (keeps the Docker image small).
+# Versions match requirements.txt, so the saved model loads exactly as trained.
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+pandas==3.0.5
+numpy==2.5.5
+scikit-learn==1.10.0
+catboost==1.2.10
+joblib==1.6.0
+PyYAML==6.0.3

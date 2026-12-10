@@ -1,0 +1,10 @@
+# Keep the build context small and free of data, secrets and local tooling.
+*
+!requirements-serve.txt
+!config/params.yaml
+!src/__init__.py
+!src/config.py
+!src/features.py
+!src/api.py
+!models/champion
+!models/v*
