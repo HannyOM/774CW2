@@ -1,0 +1,7 @@
+# The existing private Blob container that holds the dataset.
+$schema: https://azuremlschemas.azureedge.net/latest/azureBlob.schema.json
+name: incidentdata
+type: azure_blob
+description: Incident dataset container (versioning enabled on the storage account)
+account_name: stincidentmlops774x
+container_name: data

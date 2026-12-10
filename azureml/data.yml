@@ -1,0 +1,11 @@
+# Versioned data asset pointing at the file in the existing Blob container.
+# A changed dataset gets a new version; jobs record exactly which version they used.
+$schema: https://azuremlschemas.azureedge.net/latest/data.schema.json
+name: incident-dataset
+version: 1
+type: uri_file
+description: "CW1 cleaned ServiceNow incidents, 19,317 rows. SHA-256 d71294820aafa7b0637b993a58472d5d06bb748d9b79ace00d2bce19b6b76678"
+path: azureml://datastores/incidentdata/paths/raw/prepared_dataset.csv
+tags:
+  sha256: d71294820aafa7b0637b993a58472d5d06bb748d9b79ace00d2bce19b6b76678
+  rows: "19317"

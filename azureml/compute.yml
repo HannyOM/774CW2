@@ -1,0 +1,11 @@
+# Training cluster: 0 nodes when idle (no cost), 1 node while a job runs.
+$schema: https://azuremlschemas.azureedge.net/latest/amlCompute.schema.json
+name: cpu-cluster
+type: amlcompute
+size: Standard_F4s_v2        # 4 vCPU, compute-optimised; fits the 4 vCPU family quota
+min_instances: 0
+max_instances: 1
+idle_time_before_scale_down: 120
+tier: dedicated
+identity:                    # lets the nodes pull the training image from ACR (AcrPull role), no passwords
+  type: system_assigned

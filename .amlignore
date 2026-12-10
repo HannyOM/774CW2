@@ -1,0 +1,14 @@
+# Files NOT uploaded to Azure ML jobs (the job only needs code and config).
+.git/
+.venv/
+data/
+models/
+mlruns/
+mlartifacts/
+mlflow.db
+catboost_info/
+loadtest/
+__pycache__/
+.pytest_cache/
+CLAUDE.md
+SCRIPT.md

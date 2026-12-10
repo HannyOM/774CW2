@@ -14,8 +14,10 @@ import itertools
 import json
 import os
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import joblib
 import mlflow
@@ -112,7 +114,12 @@ def main(argv=None) -> int:
     ap.add_argument("--known-labels-only", action="store_true",
                     help="simulate live retraining: drop incidents not yet resolved when the training window "
                          "ends, because their resolution time would not be known yet")
+    ap.add_argument("--champion-metrics", default=str(CHAMPION_DIR / "metrics.json"),
+                    help="metrics.json of the model in service (the gate compares against it)")
+    ap.add_argument("--output-dir", default=str(CHAMPION_DIR),
+                    help="where a promoted model is written (an Azure ML job output in the cloud)")
     args = ap.parse_args(argv)
+    in_azureml = "AZUREML_RUN_ID" in os.environ    # Azure ML sets the experiment, run and tracking URI
 
     cfg = load_config()
     d = cfg["data"]
@@ -125,13 +132,15 @@ def main(argv=None) -> int:
         train = train[pd.to_datetime(train["resolved_at"]) <= cutoff]   # slow incidents are the ones dropped
     manifest = json.loads((processed / "manifest.json").read_text(encoding="utf-8"))
 
-    mlflow.set_tracking_uri(tracking_uri(cfg))
-    mlflow.set_experiment(cfg["mlflow"]["experiment"])
-    mlflow.set_experiment_tag("mlflow.experimentKind", "custom_model_development")  # UI opens on runs, not GenAI tracing
     run_name = (args.model + (f"-last{args.last_n}" if args.last_n else "")
                 + ("-knownlabels" if args.known_labels_only else ""))
+    if not in_azureml:
+        mlflow.set_tracking_uri(tracking_uri(cfg))
+        mlflow.set_experiment(cfg["mlflow"]["experiment"])
+        mlflow.set_experiment_tag("mlflow.experimentKind", "custom_model_development")  # UI opens on runs
 
-    with mlflow.start_run(run_name=run_name) as run:
+    # In an Azure ML job this attaches to the job's own run (named in the job YAML).
+    with mlflow.start_run(**({} if in_azureml else {"run_name": run_name})) as run:
         # Lineage: which exact data this model was trained on.
         mlflow.set_tags({
             "model_type": args.model,
@@ -164,31 +173,51 @@ def main(argv=None) -> int:
         trusted = ["src.features.select_features"]
         if isinstance(model, CatBoostRegressor):
             trusted.append("catboost.core.CatBoostRegressor")
-        info = mlflow.sklearn.log_model(pipe, name="model", registered_model_name=cfg["mlflow"]["registered_model"],
-                                        input_example=select_features(test.head(3), cfg["features"]["categorical"],
-                                                                      cfg["features"]["numeric"]),
-                                        skops_trusted_types=trusted)
+        example = select_features(test.head(3), cfg["features"]["categorical"], cfg["features"]["numeric"])
+        name = cfg["mlflow"]["registered_model"]
+        if in_azureml:
+            # Azure ML's MLflow server lacks MLflow 3's "logged models" API, so save the model
+            # in MLflow format, upload it as a run artifact and register it from there.
+            with tempfile.TemporaryDirectory() as tmp:
+                mlflow.sklearn.save_model(pipe, f"{tmp}/model", input_example=example, skops_trusted_types=trusted)
+                mlflow.log_artifacts(f"{tmp}/model", "model")
+            try:
+                version = mlflow.register_model(f"runs:/{run.info.run_id}/model", name).version
+            except Exception as e:  # registered afterwards from the job output with `az ml model create`
+                print(f"Model not registered from inside the job ({type(e).__name__}); artifact is at runs:/.../model")
+                version = None
+        else:
+            version = mlflow.sklearn.log_model(pipe, name="model", registered_model_name=name, input_example=example,
+                                               skops_trusted_types=trusted).registered_model_version
 
         # Quality gate: challenger (this run) against the current champion, on the test set.
-        champion_file = CHAMPION_DIR / "metrics.json"
-        champion = json.loads(champion_file.read_text(encoding="utf-8")) if champion_file.exists() else None
+        champion_in = Path(args.champion_metrics)
+        champion = json.loads(champion_in.read_text(encoding="utf-8")) if champion_in.is_file() else None
         passed, reasons = check_gate(results["test"], champion and champion["metrics"], cfg["gate"])
         mlflow.set_tag("gate", "passed" if passed else "failed")
+        mlflow.set_tag("gate.champion", champion["model"] + f" v{champion['registered_version']}" if champion else "none")
         mlflow.log_text("\n".join(reasons) or "passed", "gate.txt")
 
         if passed:
-            CHAMPION_DIR.mkdir(parents=True, exist_ok=True)
-            joblib.dump(pipe, CHAMPION_DIR / "model.joblib")
-            champion_file.write_text(json.dumps({
+            out = Path(args.output_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            joblib.dump(pipe, out / "model.joblib")
+            (out / "metrics.json").write_text(json.dumps({
                 "model": run_name, "run_id": run.info.run_id,
-                "registered_version": info.registered_model_version,
+                "registered_version": version,
                 "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "train_rows": len(train), "params": params, "metrics": results["test"],
             }, indent=2, default=str), encoding="utf-8")
-            mlflow.MlflowClient().set_registered_model_alias(
-                cfg["mlflow"]["registered_model"], "champion", info.registered_model_version)
+            client = mlflow.MlflowClient()
+            try:
+                if version is None:
+                    raise LookupError("not registered")
+                client.set_registered_model_alias(name, "champion", version)
+            except Exception:   # Azure ML's registry has no aliases: mark the version with a tag instead
+                if version is not None:
+                    client.set_model_version_tag(name, version, "champion", "true")
 
-    print(f"\n{run_name}: trained on {len(train)} rows (registered version {info.registered_model_version})")
+    print(f"\n{run_name}: trained on {len(train)} rows (registered version {version})")
     print(f"{'':6}{'R2 log':>8}{'R2 hrs':>8}{'MAE h':>8}{'recall':>8}{'prec':>8}{'F1':>8}")
     for split, m in results.items():
         print(f"{split:6}{m['r2_log']:8.3f}{m['r2_hours']:8.3f}{m['mae_hours']:8.1f}"

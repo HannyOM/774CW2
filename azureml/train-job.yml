@@ -1,0 +1,31 @@
+# Training job: clean + split the versioned dataset, train, log to MLflow in the
+# workspace, register the model, and apply the quality gate against the champion.
+#   az ml job create -f azureml/train-job.yml --stream
+# Another model:  --set inputs.model=ridge display_name=ridge
+$schema: https://azuremlschemas.azureedge.net/latest/commandJob.schema.json
+type: command
+experiment_name: incident-resolution-time
+display_name: catboost_tuned
+description: Train, register and quality-gate one model on the versioned incident dataset.
+code: ..                      # project root; .amlignore keeps data, venv and models out
+command: >-
+  mkdir -p data/raw &&
+  cp ${{inputs.dataset}} data/raw/prepared_dataset.csv &&
+  python -m src.split &&
+  python -m src.train --model ${{inputs.model}}
+  --champion-metrics ${{inputs.champion}}
+  --output-dir ${{outputs.model_dir}}
+inputs:
+  dataset:
+    type: uri_file
+    path: azureml:incident-dataset:1      # versioned data asset
+    mode: download
+  model: catboost_tuned
+  champion:                               # metrics of the model currently in service
+    type: uri_file
+    path: ../models/champion/metrics.json
+outputs:
+  model_dir:                              # written only if the gate passes
+    type: uri_folder
+environment: azureml:incident-train:2
+compute: azureml:cpu-cluster
