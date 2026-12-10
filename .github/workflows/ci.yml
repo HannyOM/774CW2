@@ -5,6 +5,12 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # Read-only, time-limited SAS link to the dataset blob (GitHub secret, never in the code).
+      # Without it (e.g. pull requests from forks) the dataset tests are skipped.
+      DATA_SAS_URL: ${{ secrets.DATA_SAS_URL }}
+      # Lineage: the exact file the models were trained on (data/processed/manifest.json).
+      DATA_SHA256: d71294820aafa7b0637b993a58472d5d06bb748d9b79ace00d2bce19b6b76678
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -12,4 +18,13 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+
+      - name: Download dataset from Azure Blob Storage
+        if: env.DATA_SAS_URL != ''
+        run: |
+          mkdir -p data/raw
+          curl --fail --silent --show-error "$DATA_SAS_URL" -o data/raw/prepared_dataset.csv
+          echo "$DATA_SHA256  data/raw/prepared_dataset.csv" | sha256sum --check
+          python -m src.split
+
       - run: pytest -v
