@@ -11,6 +11,7 @@ param(
     [int]$CanaryPercent = 20
 )
 $ErrorActionPreference = "Stop"
+$PY = if (Test-Path "$PSScriptRoot\..\.venv\Scripts\python.exe") { "$PSScriptRoot\..\.venv\Scripts\python.exe" } else { "python" }   # venv if present
 $env:PYTHONIOENCODING = "utf-8"            # az prints build logs with characters Windows can't show
 $RG = "rg-incident-mlops"; $APP = "ca-incident-api"; $ACR = "acrincidentmlops774x"
 $REV = "$APP--v$Version"
@@ -30,8 +31,11 @@ if ($Stage -eq "canary") {
     # 3. Test the new revision on its own URL before any user sees it.
     az containerapp revision label add -n $APP -g $RG --label canary --revision $REV --yes -o none
     $canaryUrl = $URL -replace "^https://$APP\.", "https://$APP---canary."
-    python -m src.smoke_test $canaryUrl
-    if ($LASTEXITCODE -ne 0) { throw "Canary failed its smoke test; live traffic is unchanged on $live." }
+    & $PY -m src.smoke_test $canaryUrl
+    if ($LASTEXITCODE -ne 0) {
+        az containerapp revision deactivate -n $APP -g $RG --revision $REV -o none
+        throw "Canary failed its smoke test and was deactivated; live traffic is unchanged on $live."
+    }
     # 4. Send a small share of real traffic to it.
     az containerapp ingress traffic set -n $APP -g $RG --revision-weight "$live=$(100 - $CanaryPercent)" "$REV=$CanaryPercent" -o table
 }
@@ -40,5 +44,5 @@ else {
     $others = az containerapp ingress traffic show -n $APP -g $RG --query "[?revisionName != '$REV'].revisionName" -o tsv
     $weights = @("$REV=100") + ($others | ForEach-Object { "$_=0" })
     az containerapp ingress traffic set -n $APP -g $RG --revision-weight @weights -o table
-    python -m src.smoke_test $URL
+    & $PY -m src.smoke_test $URL
 }

@@ -22,7 +22,7 @@ GitHub Actions: 39 tests on every push, dataset downloaded from Blob and SHA-256
 | `config/params.yaml` | All settings: features, leakage list, split, models, gate thresholds |
 | `tests/` | Unit, API and integration tests, plus checks on the real dataset |
 | `azureml/` | Azure ML datastore, data asset, compute, environment and training job definitions |
-| `infra/` | `setup_azure.ps1`, `setup_azureml.ps1` (infrastructure) and `deploy.ps1` (canary, promote, rollback) |
+| `infra/` | `setup_azure.ps1`, `setup_azureml.ps1` (infrastructure) and `deploy.ps1` (canary, promote, rollback), `pipeline.ps1` (train, gate, register, release) |
 | `loadtest/` | Locust load test and results (Azure vs local, 10/50/100 users) |
 | `docs/data_card.md` | Dataset source, decisions, privacy and limits |
 
@@ -46,6 +46,11 @@ Exit code 2 from `src.train` means the quality gate blocked the model.
 az ml job create -f azureml/train-job.yml --stream   # train in Azure ML
 .\infra\deploy.ps1 -Version 3 -Stage canary   # then -Stage promote, or -Stage rollback
 python -m src.smoke_test <api-url>
+```
+Or the whole loop in one command: train on Azure ML, stop if the gate blocks the model,
+otherwise register it, release it as a canary (stop if the smoke test fails) and optionally promote:
+```
+.\infra\pipeline.ps1 -Version 4 -Promote     # -Model ridge shows the gate blocking a weaker model
 ```
 Load test: `pip install -r loadtest/requirements.txt`, then `bash loadtest/run_azure.sh`.
 
